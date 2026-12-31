@@ -7,7 +7,25 @@ from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 from pymongo import MongoClient
 
-def cleanup_atlas_logs(days, skip_prompt=False):
+COLLECTION_DATE_FIELDS = {
+    "automation_logs": "timestamp",
+    "automation_runs": "started_at",
+    "backlinks": "started_at",
+}
+
+def cleanup_atlas_logs(days, skip_prompt=False, collections=None):
+    if collections is None:
+        collections = list(COLLECTION_DATE_FIELDS.keys())
+
+    invalid = [c for c in collections if c not in COLLECTION_DATE_FIELDS]
+    if invalid:
+        print(f"Error: Unknown collection(s): {', '.join(invalid)}. Valid options: {', '.join(COLLECTION_DATE_FIELDS.keys())}")
+        return False
+
+    if not collections:
+        print("Error: No collections specified for cleanup.")
+        return False
+
     # Load environment variables from .env in the same directory
     env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env')
     load_dotenv(dotenv_path=env_path)
@@ -70,22 +88,12 @@ def cleanup_atlas_logs(days, skip_prompt=False):
         db = client[db_name]
         
         cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
-        print(f"Deleting documents older than {cutoff_date.isoformat()} ({days} days)...")
+        print(f"Deleting documents older than {cutoff_date.isoformat()} ({days} days) from: {', '.join(collections)}...")
         
-        # 1. Delete from automation_logs
-        logs_coll = db["automation_logs"]
-        logs_result = logs_coll.delete_many({"timestamp": {"$lt": cutoff_date}})
-        print(f"Deleted {logs_result.deleted_count} logs from 'automation_logs'.")
-        
-        # 2. Delete from automation_runs
-        runs_coll = db["automation_runs"]
-        runs_result = runs_coll.delete_many({"started_at": {"$lt": cutoff_date}})
-        print(f"Deleted {runs_result.deleted_count} runs from 'automation_runs'.")
-        
-        # 3. Delete from backlinks
-        backlinks_coll = db["backlinks"]
-        backlinks_result = backlinks_coll.delete_many({"started_at": {"$lt": cutoff_date}})
-        print(f"Deleted {backlinks_result.deleted_count} records from 'backlinks'.")
+        for coll_name in collections:
+            date_field = COLLECTION_DATE_FIELDS[coll_name]
+            result = db[coll_name].delete_many({date_field: {"$lt": cutoff_date}})
+            print(f"Deleted {result.deleted_count} documents from '{coll_name}'.")
         
         print("\nCleanup completed successfully.")
         return True
@@ -110,7 +118,17 @@ if __name__ == "__main__":
         action="store_true",
         help="Skip interactive password confirmation prompt (for CI/automated runs).",
     )
+    parser.add_argument(
+        "--collections",
+        type=str,
+        default=",".join(COLLECTION_DATE_FIELDS.keys()),
+        help=(
+            "Comma-separated collections to clean "
+            f"(default: {','.join(COLLECTION_DATE_FIELDS.keys())})."
+        ),
+    )
     args = parser.parse_args()
-    success = cleanup_atlas_logs(args.days, skip_prompt=args.yes)
+    selected_collections = [c.strip() for c in args.collections.split(",") if c.strip()]
+    success = cleanup_atlas_logs(args.days, skip_prompt=args.yes, collections=selected_collections)
     if not success:
         sys.exit(1)

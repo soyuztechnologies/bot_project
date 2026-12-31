@@ -7,6 +7,10 @@ on:
         description: 'Delete logs older than this many days'
         required: false
         default: '10'
+      collections:
+        description: 'Comma-separated collections to clean (automation_logs, automation_runs, backlinks)'
+        required: false
+        default: 'automation_logs'
   schedule:
     # Runs daily at 07:00 AM IST (01:30 UTC); gated below to execute strictly every 10 days.
     - cron: '30 1 * * *'
@@ -56,7 +60,9 @@ jobs:
         env:
           MONGO_URI_ATLAS: ${{ secrets.MONGO_URI_ATLAS }}
           DAYS_INPUT: ${{ github.event.inputs.days || '10' }}
+          COLLECTIONS_INPUT: ${{ github.event.inputs.collections || 'automation_logs' }}
         run: |
           TARGET_DAYS="${DAYS_INPUT:-10}"
-          echo "Executing: python cleanup_atlas_logs.py --days $TARGET_DAYS --yes"
-          python cleanup_atlas_logs.py --days "$TARGET_DAYS" --yes
+          TARGET_COLLECTIONS="${COLLECTIONS_INPUT:-automation_logs}"
+          echo "Executing: python cleanup_atlas_logs.py --days $TARGET_DAYS --collections $TARGET_COLLECTIONS --yes"
+          python cleanup_atlas_logs.py --days "$TARGET_DAYS" --collections "$TARGET_COLLECTIONS" --yes
