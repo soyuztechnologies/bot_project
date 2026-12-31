@@ -1,0 +1,62 @@
+name: Cleanup Atlas Logs
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'Delete logs older than this many days'
+        required: false
+        default: '10'
+  schedule:
+    # Runs daily at 07:00 AM IST (01:30 UTC); gated below to execute strictly every 10 days.
+    - cron: '30 1 * * *'
+
+jobs:
+  cleanup-atlas-logs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check 10-day schedule interval
+        id: gate
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            echo "Manual trigger detected - proceeding with cleanup."
+            exit 0
+          fi
+
+          DAYS_SINCE_EPOCH=$(( $(date -u +%s) / 86400 ))
+          REMAINDER=$(( DAYS_SINCE_EPOCH % 10 ))
+          if [ "$REMAINDER" -eq 0 ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            echo "Day $DAYS_SINCE_EPOCH since epoch is a 10-day interval - proceeding with cleanup."
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "Day $DAYS_SINCE_EPOCH since epoch (remainder $REMAINDER) - skipping until next 10-day mark."
+          fi
+
+      - name: Check out repo
+        if: steps.gate.outputs.should_run == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        if: steps.gate.outputs.should_run == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        if: steps.gate.outputs.should_run == 'true'
+        run: pip install -r requirements.txt
+
+      - name: Run MongoDB Atlas log cleanup
+        if: steps.gate.outputs.should_run == 'true'
+        env:
+          MONGO_URI_ATLAS: ${{ secrets.MONGO_URI_ATLAS }}
+          DAYS_INPUT: ${{ github.event.inputs.days || '10' }}
+        run: |
+          TARGET_DAYS="${DAYS_INPUT:-10}"
+          echo "Executing: python cleanup_atlas_logs.py --days $TARGET_DAYS --yes"
+          python cleanup_atlas_logs.py --days "$TARGET_DAYS" --yes
